@@ -10,14 +10,16 @@ This project replaces the framework and the `PowerLog` command. The functions ha
 
 Uninstall Intel Power Gadget first. [ProcessorReadings](https://github.com/magnaprog/ProcessorReadings) must be loaded.
 
-With Apple's command line tools, check the library on the laptop, then install it:
+Download the installer from [Releases](https://github.com/magnaprog/PowerGadget/releases) and open it. It is not signed with an Apple developer account, so macOS blocks it the first time. To allow it, choose **Open Anyway** in System Settings, Privacy & Security.
+
+You can also build it with Apple's command line tools. Check the library on the laptop, then install it:
 
 ```sh
 clang -o /tmp/check check.c PowerGadget.c -framework IOKit -framework CoreFoundation && /tmp/check
 sudo ./install.sh
 ```
 
-The check takes 5 seconds, loads all threads for 2 of them, and ends with `passed`.
+The check takes 5 seconds, loads all threads for 2 of them, and ends with `passed`. `bash package.sh` makes the installer.
 
 To remove it, delete `/Library/Frameworks/IntelPowerGadget.framework`, `/Applications/Intel Power Gadget`, and `/Library/Extensions/EnergyDriver.kext`.
 

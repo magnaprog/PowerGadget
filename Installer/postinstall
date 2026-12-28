@@ -1,0 +1,6 @@
+#!/bin/bash
+# iStat Menus also looks for a version number here. macOS ignores the folder because it holds no driver.
+driver=/Library/Extensions/EnergyDriver.kext/Contents
+mkdir -p "$driver" && plutil -create xml1 "$driver/Info.plist" &&
+  plutil -insert CFBundleVersion -string 3.7.0 "$driver/Info.plist" || exit 1
+launchctl kickstart -k "gui/$(stat -f %u /dev/console)/com.bjango.istatmenus.status" || echo "iStat Menus is not running"
