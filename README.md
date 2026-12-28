@@ -10,12 +10,16 @@ This project replaces the framework and the `PowerLog` command. The functions ha
 
 Uninstall Intel Power Gadget first. [ProcessorReadings](https://github.com/magnaprog/ProcessorReadings) must be loaded.
 
+With Apple's command line tools, check the library on the laptop, then install it:
+
 ```sh
 clang -o /tmp/check check.c PowerGadget.c -framework IOKit -framework CoreFoundation && /tmp/check
 sudo ./install.sh
 ```
 
 The check takes 5 seconds, loads all threads for 2 of them, and ends with `passed`.
+
+To remove it, delete `/Library/Frameworks/IntelPowerGadget.framework`, `/Applications/Intel Power Gadget`, and `/Library/Extensions/EnergyDriver.kext`.
 
 ## PowerLog
 
@@ -52,6 +56,6 @@ The file has the 24 columns of Intel's version 3.7.0 and four more for the graph
 - The energy counter starts again after 262144 J, 44 minutes at 100 W. Take samples more often than that.
 - Tested with iStat Menus 6 on the UX582LR only, on macOS 13.7.8 and 26.7.5.
 
-## License
+## License and disclaimer
 
-[GNU GPL v3](LICENSE)
+[GNU GPL v3](LICENSE), without any warranty. You use it at your own risk. This is an independent project, which Intel and Apple did not make or approve.
