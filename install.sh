@@ -33,6 +33,7 @@ CFBundleIdentifier com.intel.framework.PowerGadget
 CFBundleInfoDictionaryVersion 6.0
 CFBundleName IntelPowerGadget
 CFBundlePackageType FMWK
+NSHumanReadableCopyright Copyright (c) 2026 Kevin Lee.
 CFBundleShortVersionString 3.7.0
 CFBundleVersion 3.7.0
 KEYS

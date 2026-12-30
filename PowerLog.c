@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Kevin Lee. Licensed under the GNU GPL v3. See LICENSE.
+
 // Log the processor's power, clocks and temperatures to a CSV file. It takes the options of Intel's PowerLog.
 #include "Headers/PowerGadgetLib.h"
 #include <signal.h>

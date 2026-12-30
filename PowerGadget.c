@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Kevin Lee. Licensed under the GNU GPL v3. See LICENSE.
+
 // The library of Intel Power Gadget without Intel's driver, which let any program read and write registers and all memory.
 // The kernel's power statistics (dgPowerStat in osfmk/i386/Diagnostics.c of Apple's xnu source) give every program the energy
 // counters and the cycles of each thread. ProcessorReadings.kext adds a short list of registers, only for reading.

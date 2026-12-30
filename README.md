@@ -58,4 +58,6 @@ The file has the 24 columns of Intel's version 3.7.0 and four more for the graph
 
 ## License and disclaimer
 
+Copyright (c) 2026 Kevin Lee.
+
 [GNU GPL v3](LICENSE), without any warranty. You use it at your own risk. This is an independent project, which Intel and Apple did not make or approve.
