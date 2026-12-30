@@ -8,6 +8,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <cpuid.h>
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -16,6 +17,12 @@
 #include <sys/sysctl.h>
 #include <time.h>
 #include <x86intrin.h>
+
+#ifdef POWERLOG_COUNTERS_ONLY
+static const bool countersOnly = true;
+#else
+static const bool countersOnly = false;
+#endif
 
 enum { MostThreads = 64 };
 enum { Package, Cores, Graphics, Memory, Parts }; // in the kernel's order
@@ -95,7 +102,7 @@ static bool readGraphicsUse(double *percent) {
 // What the kernel answers: 64-bit numbers for the package, then a block for each thread.
 static bool readCounters(Sample *sample) {
     enum { Units = 15, Energy = 16, Count = 51, First = 52, Block = 38 };
-    uint64_t answer[First + MostThreads * Block];
+    uint64_t answer[First + MostThreads * Block] = {0};
     memset(sample, 0, sizeof(*sample));
     sample->time = clock_gettime_nsec_np(CLOCK_REALTIME);
     sample->awake = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -103,7 +110,7 @@ static bool readCounters(Sample *sample) {
     sample->ticks = __rdtsc();
     long result = 4 << 24 | 1; // the diagnostics call
     __asm__ volatile("syscall" : "+a"(result) : "D"(17L), "S"(answer) : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc");
-    if (result != 1) return false;
+    if (result != 1 || answer[0] != 1 || !answer[Count] || answer[Count] > MostThreads) return false;
     sample->units = answer[Units];
     for (int i = 0; i < Parts; ++i) sample->energy[i] = (uint32_t)answer[Energy + i];
     sample->threads = (int)answer[Count];
@@ -135,7 +142,16 @@ static bool sleptBetween(const Sample s[2]) {
 }
 
 static bool copyPair(PGSampleID first, PGSampleID second, Sample s[2]) {
-    return copy(first, &s[0]) && copy(second, &s[1]) && s[1].awake > s[0].awake && !sleptBetween(s);
+    if (!copy(first, &s[0]) || !copy(second, &s[1]) || s[1].awake <= s[0].awake || sleptBetween(s)) return false;
+    if (countersOnly) {
+        if (s[1].threads != s[0].threads || s[1].units != s[0].units || s[1].ticks <= s[0].ticks ||
+            (!s[1].energy[Package] && !s[0].energy[Package])) return false;
+        for (int i = 0; i < s[1].threads; ++i) {
+            if (s[1].cycles[i].actual < s[0].cycles[i].actual || s[1].cycles[i].nominal < s[0].cycles[i].nominal)
+                return false;
+        }
+    }
+    return true;
 }
 
 // The mean clock of some threads, and the lowest and the highest of the groups they form.
@@ -156,13 +172,14 @@ static bool clocks(const Sample s[2], int from, int to, int group, double *mean,
         actual += a;
         nominal += n;
     }
+    if (!nominal || rate <= 0) return false;
     *mean = actual / nominal * rate;
-    return nominal > 0;
+    return true;
 }
 
 static bool utilization(PGSampleID first, PGSampleID second, int from, int count, double *percent) {
     Sample s[2];
-    if (!copyPair(first, second, s)) return false;
+    if (!copyPair(first, second, s) || count <= 0 || count > s[1].threads - from) return false;
     double nominal = 0;
     for (int i = from; i < from + count; ++i) nominal += s[1].cycles[i].nominal - s[0].cycles[i].nominal;
     *percent = fmin(100, 100 * nominal / count / (s[1].ticks - s[0].ticks));
@@ -172,7 +189,7 @@ static bool utilization(PGSampleID first, PGSampleID second, int from, int count
 static bool energy(PGSampleID first, PGSampleID second, int part, double *watts, double *joules) {
     Sample s[2];
     if (!copyPair(first, second, s)) return false;
-    *joules = (double)(s[1].energy[part] - s[0].energy[part]) / (1 << (s[1].units >> 8 & 0x1F));
+    *joules = (double)(s[1].energy[part] - s[0].energy[part]) / (1ULL << (s[1].units >> 8 & 0x1F));
     *watts = *joules * NSEC_PER_SEC / (s[1].awake - s[0].awake);
     return true;
 }
@@ -214,6 +231,11 @@ static double powerLimit(const Sample *sample) {
 
 bool PG_Initialize(void) {
     Sample sample;
+    if (countersOnly) {
+        // Both UX481 processors have four cores, with one or two hardware threads each.
+        int logical = threads();
+        if (cores() != 4 || (logical != 4 && logical != 8) || tickRate() <= 0) return false;
+    }
     return readCounters(&sample);
 }
 
@@ -298,14 +320,21 @@ bool PG_GetTDP(int package, double *watts) {
     return true;
 }
 
+static bool usableCounters(const Sample *sample) {
+    return sample->units && sample->units != UINT64_MAX && sample->threads == threads() &&
+           (sample->threads == 4 || sample->threads == 8);
+}
+
 bool PG_ReadSample(int package, PGSampleID *number) {
     Sample *sample = package ? NULL : malloc(sizeof(*sample));
-    if (!sample || !readCounters(sample)) {
+    if (!sample || !readCounters(sample) || (countersOnly && !usableCounters(sample))) {
         free(sample);
         return false;
     }
-    readRegisters(&sample->registers);
-    readGraphicsUse(&sample->graphicsUse);
+    if (!countersOnly) {
+        readRegisters(&sample->registers);
+        readGraphicsUse(&sample->graphicsUse);
+    }
     *number = add(&samples, sample);
     return true;
 }
@@ -335,7 +364,8 @@ bool PGSample_GetTimeInterval(PGSampleID first, PGSampleID second, double *secon
 
 bool PGSample_GetIAFrequency(PGSampleID first, PGSampleID second, double *mean, double *min, double *max) {
     Sample s[2];
-    return copyPair(first, second, s) && clocks(s, 0, s[1].threads, perCore(), mean, min, max);
+    if (!copyPair(first, second, s)) return false;
+    return clocks(s, 0, s[1].threads, countersOnly ? s[1].threads / 4 : perCore(), mean, min, max);
 }
 bool PGSample_GetIACoreFrequency(PGSampleID first, PGSampleID second, int core, double *mean, double *min, double *max) {
     Sample s[2];
@@ -418,11 +448,11 @@ static const char Header[] =
 
 bool PG_StartLog(int package, char *file, PGLogID *number) {
     Log *log = package ? NULL : calloc(1, sizeof(*log));
-    if (!log || !(log->file = fopen(file, "w"))) {
+    if (!log || !(log->file = fopen(file, countersOnly ? "wx" : "w"))) {
         free(log);
         return false;
     }
-    fputs(Header, log->file);
+    fputs(countersOnly ? "Elapsed (s),CPU busy (%),CPU (MHz),Package (W),Package energy (J)\n" : Header, log->file);
     *number = add(&logs, log);
     return true;
 }
@@ -431,7 +461,16 @@ static void writeRow(Log *log, PGSampleID number, const Sample *sample) {
     Sample last;
     double percent = 0, clock[3] = {0}, wanted[3] = {0}, heat = 0, core[3] = {0}, power[Parts], joules[Parts], gt = 0, gtWanted = 0;
     if (!copy(log->last, &last) || !PGSample_GetIAUtilization(log->last, number, &percent)) return; // the first one, or after sleep
-    PGSample_GetIAFrequency(log->last, number, &clock[0], &clock[1], &clock[2]);
+    bool active = PGSample_GetIAFrequency(log->last, number, &clock[0], &clock[1], &clock[2]);
+    if (countersOnly) {
+        if (!PGSample_GetPackagePower(log->last, number, &power[Package], &joules[Package])) return;
+        log->seconds += (sample->awake - last.awake) / 1e9;
+        log->joules[Package] += joules[Package];
+        fprintf(log->file, "%.6f,%.3f,", log->seconds, percent);
+        if (active) fprintf(log->file, "%.1f", clock[0]);
+        fprintf(log->file, ",%.6f,%.6f\n", power[Package], log->joules[Package]);
+        return;
+    }
     PGSample_GetIAFrequencyRequest(number, &wanted[0], &wanted[1], &wanted[2]);
     PGSample_GetPackageTemperature(number, &heat);
     PGSample_GetIATemperature(number, &core[0], &core[1], &core[2]);
@@ -481,7 +520,7 @@ bool PGLog_Stop(PGLogID number) {
     pthread_mutex_lock(&lock);
     Log *log = find(logs, number);
     bool ok = log && log->file;
-    if (ok) {
+    if (ok && !countersOnly) {
         const double seconds = log->seconds ? log->seconds : 1; // a log without rows
         fprintf(log->file, "\r\n\"Total Elapsed Time (sec) = %.6f\"\n\"Measured RDTSC Frequency (GHz) = %.3f\"\n", log->seconds,
                 log->ticks / seconds / 1e9);
@@ -491,10 +530,16 @@ bool PGLog_Stop(PGLogID number) {
                     "\"Average %s_0 (Watt) = %.6f\"\n", Totals[i].energy, joules, Totals[i].energy, joules / 3.6, Totals[i].power,
                     joules / seconds);
         }
+    }
+    if (ok) {
         ok = !ferror(log->file);
         ok = !fclose(log->file) && ok;
         log->file = NULL;
         PGSample_Release(log->last);
+        if (ok && countersOnly && !log->joules[Package]) {
+            errno = ENODATA;
+            ok = false;
+        }
     }
     pthread_mutex_unlock(&lock);
     return ok;
