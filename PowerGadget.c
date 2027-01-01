@@ -642,6 +642,7 @@ bool GetIAFrequency(int node, int *mhz) {
     // Each reading wakes every thread, and iStat Menus asks six times a second.
     if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - s[1].awake >= NSEC_PER_SEC) {
         s[0] = s[1];
+        mean = 0;
         if (readCounters(&s[1])) {
             if (sleptBetween(s)) memset(s[0].cycles, 0, sizeof(s[0].cycles));
             clocks(s, 0, s[1].threads, perCore(), &mean, &min, &max);

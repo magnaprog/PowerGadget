@@ -104,5 +104,6 @@ int main(int argc, char **argv) {
     }
     if (!PGLog_Stop(log)) return perror(file), 1;
     PG_Shutdown();
-    return !failed && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    if (child) return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return failed ? 1 : 0;
 }
